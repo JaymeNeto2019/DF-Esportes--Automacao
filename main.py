@@ -6,7 +6,6 @@ import json
 import os
 import re
 import sys
-import textwrap
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -108,90 +107,79 @@ def read_feed(xml):
     return items
 
 
-def font(size, bold=False):
-    candidates = ([
-        'assets/NotoSans-Bold.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
-        '/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf'] if bold else [
-        'assets/NotoSans-Regular.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf'])
-    for path in candidates:
-        if Path(path).exists():
-            return ImageFont.truetype(path, size)
-    return ImageFont.load_default()
+ASSETS = Path(__file__).resolve().parent / 'assets'
 
 
-def wrap(draw, text, f, max_width):
-    words = text.split()
-    lines = []
-    current = ''
-    for word in words:
-        new = (current + ' ' + word).strip()
-        if draw.textlength(new, font=f) <= max_width:
-            current = new
-        else:
-            if current:
-                lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    return lines
+def bold(name, size):
+    face = ImageFont.truetype(str(ASSETS / (name + '.ttf')), size)
+    face.set_variation_by_axes([700])
+    return face
+
+
+def headline(title):
+    words = ' '.join(unescape(title).upper().split()) or 'DF ESPORTES'
+    for size in range(59, 35, -1):
+        face = bold('JosefinSans', size)
+        lines = []
+        line = ''
+        for word in words.split():
+            candidate = (line + ' ' + word).strip()
+            if face.getlength(candidate) > 968 and line:
+                prefix, sep, rest = word.partition('-')
+                split = line + ' ' + prefix + sep
+                if sep and rest and face.getlength(split) <= 968:
+                    line, word = split, rest
+                lines.append(line)
+                line = word
+            else:
+                line = candidate
+        lines.append(line)
+        if len(lines) <= 4 and all(face.getlength(x) <= 968 for x in lines):
+            return face, lines
+    # A legenda mantém o título completo em casos extremos.
+    clipped = []
+    for i, line in enumerate(lines[:4]):
+        if face.getlength(line) > 968 or (i == 3 and len(lines) > 4):
+            line = line[:65]
+            while face.getlength(line + '…') > 968:
+                line = line[:-1]
+            clipped.append(line.rstrip() + '…')
+            break
+        clipped.append(line)
+    return face, clipped
 
 
 def art(item, filename):
-    W, H = 1080, 1350
-    canvas = Image.new('RGB', (W, H), '#101018')
-    d = ImageDraw.Draw(canvas)
-    # Foto em destaque, sem esticar; padronização vertical.
+    frame = Image.open(ASSETS / 'DF-Esportes-Template.png').convert('RGBA')
+    canvas = Image.new('RGB', frame.size, '#321053')
     if item['image']:
         try:
-            img = Image.open(io.BytesIO(fetch(item['image']))).convert('RGB')
-            img = ImageOps.fit(img, (W, 1180), method=Image.Resampling.LANCZOS, centering=(.5, .36))
-            canvas.paste(img, (0, 100))
+            with Image.open(io.BytesIO(fetch(item['image']))) as src:
+                photo = ImageOps.exif_transpose(src).convert('RGB')
+                canvas = ImageOps.fit(photo, frame.size, method=Image.Resampling.LANCZOS,
+                                      centering=(.5, .36))
         except Exception as exc:
             print('Aviso: foto indisponível:', exc)
-    # Gradiente escuro para legibilidade; roxo da identidade do portal.
-    overlay = Image.new('RGBA', (W, H), (0, 0, 0, 0))
-    px = overlay.load()
-    for y in range(470, H):
-        p = (y - 470) / (H - 470)
-        alpha = int(min(244, 10 + 235 * p ** 1.5))
-        for x in range(W):
-            px[x, y] = (38, 4, 65, alpha)
-    canvas = Image.alpha_composite(canvas.convert('RGBA'), overlay)
-    d = ImageDraw.Draw(canvas)
-    d.rectangle((0, 0, W, 104), fill='#101019')
-    d.rectangle((0, 100, W, 108), fill='#F59D00')
-    # Identidade visual textual temporária, substituível pelo logo oficial.
-    if Path('assets/logo.png').exists():
-        logo = Image.open('assets/logo.png').convert('RGBA')
-        logo.thumbnail((430, 83))
-        canvas.alpha_composite(logo, (W - logo.width - 38, 10))
-    else:
-        d.text((W - 335, 23), 'DF ESPORTES', font=font(44, True), fill='#FFFFFF')
-        d.text((W - 76, 70), '.COM', font=font(21, True), fill='#F59D00')
-    d.rectangle((45, 820, 60, 849), fill='#F59D00')
-    label = item['category'].upper()[:24]
-    label_font = font(25, True)
-    label_w = int(d.textlength(label, font=label_font)) + 40
-    d.rounded_rectangle((70, 803, 70 + label_w, 858), radius=23, fill='#66128D')
-    d.text((90, 814), label, font=label_font, fill='white')
-    # Encaixe dinâmico do título em no máximo 6 linhas.
-    title = ' '.join(item['title'].upper().split())
-    available_width = W - 106
-    for size in range(61, 30, -2):
-        f = font(size, True)
-        lines = wrap(d, title, f, available_width)
-        bbox = d.textbbox((0, 0), 'Ág', font=f)
-        height = bbox[3] - bbox[1] + 13
-        if len(lines) <= 6 and len(lines) * height <= 370:
+    canvas.paste(frame, mask=frame)
+    draw = ImageDraw.Draw(canvas)
+    label = ' '.join(item['category'].upper().split()) or 'ESPORTES'
+    if label in ('FUTEBOL CANDANGO', 'FUTEBOL NACIONAL'):
+        label = 'FUTEBOL'
+    for size in range(46, 21, -1):
+        face = bold('Oswald', size)
+        if face.getlength(label) <= 240:
             break
-    y = 890
-    for line in lines:
-        d.text((51, y), line, font=f, fill='white', stroke_width=1, stroke_fill='#24102C')
-        y += height
-    d.rectangle((51, 1286, 1029, 1292), fill='#F59D00')
-    d.text((51, 1301), 'ACESSE A NOTÍCIA PELO SITE  •  DFESPORTES.COM', font=font(21, True), fill='white')
-    filename.parent.mkdir(parents=True, exist_ok=True)
-    canvas.convert('RGB').save(filename, 'PNG', optimize=True)
+    if face.getlength(label) > 240:
+        label = 'ESPORTES'
+    left, top, right, bottom = face.getbbox(label)
+    draw.text((191 - (left + right) // 2, 950 - (top + bottom) // 2),
+              label, font=face, fill='white')
+    face, lines = headline(item['title'])
+    for i, line in enumerate(lines):
+        y = 1243 - (len(lines) - 1 - i) * 63
+        draw.text((69, y + 2), line, font=face, anchor='ls', fill='#19151c')
+        draw.text((70, y), line, font=face, anchor='ls', fill='white')
+    canvas.save(filename, 'PNG', optimize=True)
 
 
 def telegram_photo(token, chat_id, item, path):
