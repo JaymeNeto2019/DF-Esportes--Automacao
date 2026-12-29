@@ -1,6 +1,8 @@
 """DF Esportes: RSS -> arte PNG + legenda -> Telegram.
 Python 3.11+, Pillow. Sem IA paga e sem serviços intermediários.
 """
+import hashlib
+from functools import lru_cache
 import io
 import json
 import os
@@ -116,10 +118,29 @@ def bold(name, size):
     return face
 
 
+@lru_cache(maxsize=1)
+def lovelo():
+    # Carrega a fonte da própria fundição sem republicá-la no repositório.
+    from fontTools.ttLib import TTFont
+    raw = fetch('https://www.fontfabric.com/wp-content/uploads/font-styles/Lovelo/LoveloBlack/LoveloBlack.woff2')
+    if hashlib.sha256(raw).hexdigest() != 'fdd8d7cc915dc774a9d08f170efde8931471e7ec1afd5eba222f3fd2648c8479':
+        raise ValueError('Arquivo da fonte mudou')
+    font = TTFont(io.BytesIO(raw))
+    font.flavor = None
+    buf = io.BytesIO()
+    font.save(buf)
+    return buf.getvalue()
+
+
 def headline(title):
+    try:
+        data = lovelo()
+    except Exception as exc:
+        print('Lovelo indisponível, usando Josefin Sans:', exc)
+        data = None
     words = ' '.join(unescape(title).upper().split()) or 'DF ESPORTES'
-    for size in range(59, 35, -1):
-        face = bold('JosefinSans', size)
+    for size in range(63 if data else 59, 35, -1):
+        face = ImageFont.truetype(io.BytesIO(data), size) if data else bold('JosefinSans', size)
         lines = []
         line = ''
         for word in words.split():
@@ -160,8 +181,14 @@ def art(item, filename):
                                       centering=(.5, .36))
         except Exception as exc:
             print('Aviso: foto indisponível:', exc)
+    title_face, lines = headline(item['title'])
+    top_y = 1243 - (len(lines) - 1) * 63 + title_face.getbbox(lines[0], anchor='ls')[1]
+    # Repõe a faixa de degradê coberta pela etiqueta original.
+    frame.paste(frame.crop((370, 900, 670, 1000)), (40, 900))
     canvas.paste(frame, mask=frame)
+    center = top_y - 21 - 39
     draw = ImageDraw.Draw(canvas)
+    draw.rounded_rectangle((55, center - 39, 326, center + 38), radius=39, fill='#5E00B8')
     label = ' '.join(item['category'].upper().split()) or 'ESPORTES'
     if label in ('FUTEBOL CANDANGO', 'FUTEBOL NACIONAL'):
         label = 'FUTEBOL'
@@ -172,9 +199,9 @@ def art(item, filename):
     if face.getlength(label) > 240:
         label = 'ESPORTES'
     left, top, right, bottom = face.getbbox(label)
-    draw.text((191 - (left + right) // 2, 950 - (top + bottom) // 2),
+    draw.text((191 - (left + right) // 2, center - (top + bottom) // 2),
               label, font=face, fill='white')
-    face, lines = headline(item['title'])
+    face = title_face
     for i, line in enumerate(lines):
         y = 1243 - (len(lines) - 1 - i) * 63
         draw.text((69, y + 2), line, font=face, anchor='ls', fill='#19151c')
