@@ -179,6 +179,7 @@ def art(item, filename):
         y = 1243 - (len(lines) - 1 - i) * 63
         draw.text((69, y + 2), line, font=face, anchor='ls', fill='#19151c')
         draw.text((70, y), line, font=face, anchor='ls', fill='white')
+    Path(filename).parent.mkdir(parents=True, exist_ok=True)
     canvas.save(filename, 'PNG', optimize=True)
 
 
@@ -220,7 +221,7 @@ def main():
         STATE.write_text(json.dumps({'ids': [i['id'] for i in items]}, ensure_ascii=False, indent=2) + '\n')
         print('Primeira execução: matérias existentes registradas, sem envio.')
         return
-    selected = list(reversed(items[:2])) if test else [i for i in reversed(items) if i['id'] not in seen]
+    selected = items[:1] if test else [i for i in reversed(items) if i['id'] not in seen]
     if not selected:
         print('Nenhuma matéria nova.')
         return
